@@ -24,16 +24,40 @@ def folder_id():
 
 
 def get_credentials():
-    # 1. Vault credentials first (allows UI Replace to override env vars), then env vars
+    # 1. Vault credentials first (allows UI Replace / remote token sync to override env vars)
     app = vault.get('app:google') or {}
     client_id = app.get('client_id') or os.environ.get('GOOGLE_CLIENT_ID')
     client_secret = app.get('client_secret') or os.environ.get('GOOGLE_CLIENT_SECRET')
     refresh_token = os.environ.get('GDRIVE_REFRESH_TOKEN')
 
+    gdrive_vault = vault.get('app:gdrive') or {}
+    if gdrive_vault.get('refresh_token'):
+        return Credentials(
+            token=None,
+            refresh_token=gdrive_vault['refresh_token'],
+            token_uri=gdrive_vault.get('token_uri') or 'https://oauth2.googleapis.com/token',
+            client_id=client_id or gdrive_vault.get('client_id'),
+            client_secret=client_secret or gdrive_vault.get('client_secret'),
+            scopes=gdrive_vault.get('scopes') or SCOPES,
+        )
+
+    # 2. Check unified YouTube account token if drive scope was granted
+    for row in db.accounts('youtube'):
+        acc_vault = vault.get('youtube:' + row['account_id']) or {}
+        scopes = acc_vault.get('scopes') or []
+        if acc_vault.get('refresh_token') and any('drive' in str(sc) for sc in scopes):
+            return Credentials(
+                token=None,
+                refresh_token=acc_vault['refresh_token'],
+                token_uri=acc_vault.get('token_uri') or 'https://oauth2.googleapis.com/token',
+                client_id=client_id or acc_vault.get('client_id'),
+                client_secret=client_secret or acc_vault.get('client_secret'),
+                scopes=scopes,
+            )
+
     # 3. Check for local token file
     token_file = Path(__file__).resolve().parent.parent / 'gdrive_token.json'
     if not token_file.exists():
-        # check clipkaro sibling directory
         alt = Path(__file__).resolve().parent.parent.parent / 'clipkaro' / 'gdrive_token.json'
         if alt.exists():
             token_file = alt
@@ -54,7 +78,7 @@ def get_credentials():
             scopes=SCOPES
         )
 
-    # 4. Fallback to youtube refresh token if drive scope was granted
+    # 4. Fallback to any youtube refresh token
     for row in db.accounts('youtube'):
         acc_vault = vault.get('youtube:' + row['account_id']) or {}
         if acc_vault.get('refresh_token'):
@@ -107,12 +131,27 @@ def ensure_local_file(file_ref):
     if p.exists():
         return p
 
-    service = get_service()
-    if not service:
-        return None
+    target_name = p.name
+    if str(file_ref).startswith('gdrive:'):
+        parts = str(file_ref).split(':', 2)
+        target_name = parts[2] if len(parts) > 2 else f"{parts[1]}.mp4"
+
+    if os.name == 'nt':
+        clipkaro_out = Path('D:/clipkaro/output')
+        if clipkaro_out.exists():
+            for cand in clipkaro_out.rglob(target_name):
+                if cand.is_file() and cand.stat().st_size > 0:
+                    return cand
 
     clips_cache = paths.data_dir() / 'clips'
     clips_cache.mkdir(parents=True, exist_ok=True)
+    cached = clips_cache / target_name
+    if cached.exists() and cached.stat().st_size > 0:
+        return cached
+
+    service = get_service()
+    if not service:
+        return None
 
     file_id = None
     target_name = p.name
@@ -138,15 +177,32 @@ def ensure_local_file(file_ref):
         return local_dest
 
     # Download from Google Drive
+    from google.auth.exceptions import RefreshError
+    from .platforms.base import PlatformError
     print(f"Downloading clip from Google Drive: {target_name} ({file_id})...")
-    req = service.files().get_media(fileId=file_id)
-    with open(local_dest, 'wb') as fh:
-        downloader = MediaIoBaseDownload(fh, req, chunksize=10 * 1024 * 1024)
-        done = False
-        while not done:
-            status, done = downloader.next_chunk()
-            if status:
-                print(f"Download progress: {int(status.progress() * 100)}%")
+    try:
+        req = service.files().get_media(fileId=file_id)
+        with open(local_dest, 'wb') as fh:
+            downloader = MediaIoBaseDownload(fh, req, chunksize=10 * 1024 * 1024)
+            done = False
+            while not done:
+                status, done = downloader.next_chunk()
+                if status:
+                    print(f"Download progress: {int(status.progress() * 100)}%")
+    except RefreshError:
+        if local_dest.exists():
+            local_dest.unlink(missing_ok=True)
+        err = PlatformError('Google Drive authorization expired or revoked. Reconnect YouTube / Google Drive to resume cloud downloads.', retry=True)
+        err.patient = True
+        raise err
+    except Exception as e:
+        if local_dest.exists():
+            local_dest.unlink(missing_ok=True)
+        if 'invalid_grant' in str(e):
+            err = PlatformError('Google Drive authorization expired or revoked. Reconnect YouTube / Google Drive to resume cloud downloads.', retry=True)
+            err.patient = True
+            raise err
+        raise
 
     print(f"Downloaded successfully to {local_dest}")
     return local_dest

@@ -18,7 +18,7 @@ import traceback
 from datetime import timedelta
 from pathlib import Path
 
-from . import db, notify, settings
+from . import db, notify, settings, vault
 from .platforms import get as platform
 from .platforms.base import PlatformError
 
@@ -85,7 +85,7 @@ def step(pid, now, s):
             raise PlatformError(f'{settings.NAMES[p["platform"]]} is not connected. Connect it on the Accounts page, '
                                 f'then press Retry.')
         if st == 'scheduled':
-            if acc.get('status') == 'broken' and when and when > now:
+            if acc.get('status') == 'broken' and when:
                 return                                      # wait quietly until account is reconnected
             clip_ref = str(p['clip']['file'] or '')
             if os.name != 'nt' and len(clip_ref) > 2 and clip_ref[1] == ':' and not Path(clip_ref).exists():
@@ -132,6 +132,8 @@ def step(pid, now, s):
                            prepared_at=db.iso(now), attempts=0, next_try=None, note=note)
             db.log(pid, 'uploaded')
         elif st == 'processing':
+            if acc.get('status') == 'broken' and (when or not p.get('remote_id')):
+                return
             status, info = plat.poll(p, acc)
             if status == 'processing':
                 if p['prepared_at'] and now - db.parse(p['prepared_at']) > PROCESSING_LIMIT:
@@ -147,6 +149,8 @@ def step(pid, now, s):
             else:
                 fail(p, info or 'The platform rejected the video.')
         elif st == 'waiting':
+            if acc.get('status') == 'broken' and (when or not p.get('remote_id')):
+                return
             if plat.remote_schedule:
                 touch_cover(p, plat, acc)                   # a thumbnail changed after the upload
                 if when and now < when:
@@ -172,6 +176,8 @@ def step(pid, now, s):
         elif st == 'uploading':                              # left over from a stop in the middle
             db.update_post(pid, state='scheduled')
         elif st == 'publishing':
+            if acc.get('status') == 'broken' and (when or not p.get('remote_id')):
+                return
             status, info = plat.poll(p, acc)
             if status == 'live':
                 live(p, info)
@@ -180,6 +186,9 @@ def step(pid, now, s):
     except PlatformError as e:
         progress.pop(pid, None)
         problem(p, st, e, now)
+    except vault.VaultError as e:
+        progress.pop(pid, None)
+        problem(p, st, PlatformError(str(e), login=True), now)
     except Exception as e:                                  # a bug or something unexpected: retry, then fail
         progress.pop(pid, None)
         db.log(pid, 'error: ' + traceback.format_exc(limit=3))

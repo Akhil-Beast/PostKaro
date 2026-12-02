@@ -24,6 +24,7 @@ _LOCK = threading.Lock()
 _WORKER_THREAD = None
 _PAUSED = False
 _LAST_CLOUD_SYNC = 0.0
+_LAST_GDRIVE_TOKEN_MTIME = 0.0
 
 
 def has_local_clipkaro():
@@ -175,6 +176,49 @@ def collect_cloud_snapshot():
     return {'batches': batches, 'clips': out_clips, 'posts': posts}
 
 
+def _push_gdrive_token_to_cloud():
+    """Mirror a working local Google Drive token to Cloud Render when updated."""
+    global _LAST_GDRIVE_TOKEN_MTIME
+    tok_path = CLIPKARO_DIR / 'gdrive_token.json'
+    if not tok_path.exists():
+        return
+    try:
+        mt = tok_path.stat().st_mtime
+        if mt == _LAST_GDRIVE_TOKEN_MTIME:
+            return
+        data = json.loads(tok_path.read_text(encoding='utf-8'))
+        if not data.get('refresh_token'):
+            return
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        creds = Credentials.from_authorized_user_info(data, ['https://www.googleapis.com/auth/drive.file'])
+        if not creds.valid:
+            creds.refresh(Request())
+        import urllib.request
+        req = urllib.request.Request(
+            f"{CLOUD_BASE_URL}/api/gdrive/token?k={CLOUD_API_KEY}",
+            data=json.dumps({
+                'refresh_token': data['refresh_token'],
+                'client_id': data.get('client_id'),
+                'client_secret': data.get('client_secret'),
+                'token_uri': data.get('token_uri') or 'https://oauth2.googleapis.com/token',
+                'scopes': data.get('scopes') or ['https://www.googleapis.com/auth/drive.file'],
+            }).encode('utf-8'),
+            headers={
+                'Content-Type': 'application/json',
+                'User-Agent': 'PostKaro-LocalAgent/1.0',
+                'x-postkaro': CLOUD_API_KEY,
+                'Origin': CLOUD_BASE_URL,
+            },
+            method='POST',
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status == 200:
+                _LAST_GDRIVE_TOKEN_MTIME = mt
+    except Exception:
+        pass
+
+
 def sync_cloud_tasks():
     """Two-way sync: Pushes local video tasks & clip/post snapshot to Cloud Render, and pulls cloud-queued tasks."""
     global _LAST_CLOUD_SYNC
@@ -207,6 +251,7 @@ def sync_cloud_tasks():
             data = json.loads(resp.read().decode('utf-8'))
 
         cloud_queued = data.get('cloud_queued', [])
+        _push_gdrive_token_to_cloud()
         for ct in cloud_queued:
             existing = db.one("SELECT id, stage FROM video_tasks WHERE task_id=? OR (url=? AND url IS NOT NULL)",
                               (ct.get('task_id'), ct.get('url')))

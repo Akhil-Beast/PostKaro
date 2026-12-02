@@ -17,6 +17,7 @@ from .. import db, paths, settings, vault
 from .base import Platform, PlatformError
 
 SCOPES = ['https://www.googleapis.com/auth/youtube']
+CONNECT_SCOPES = ['https://www.googleapis.com/auth/youtube', 'https://www.googleapis.com/auth/drive.file']
 os.environ.setdefault('OAUTHLIB_RELAX_TOKEN_SCOPE', '1')   # Google may list the granted scope differently
 TOKEN_URI = 'https://oauth2.googleapis.com/token'
 CHUNK = 8 * 1024 * 1024
@@ -43,7 +44,7 @@ def _client_config():
 
 def login_start(redirect_uri):
     from google_auth_oauthlib.flow import Flow
-    flow = Flow.from_client_config(_client_config(), SCOPES, redirect_uri=redirect_uri,
+    flow = Flow.from_client_config(_client_config(), CONNECT_SCOPES, redirect_uri=redirect_uri,
                                    autogenerate_code_verifier=True)
     url, state = flow.authorization_url(access_type='offline', prompt='consent select_account')
     return url, {'state': state, 'verifier': flow.code_verifier}
@@ -51,7 +52,7 @@ def login_start(redirect_uri):
 
 def login_finish(query, data, redirect_uri):
     from google_auth_oauthlib.flow import Flow
-    flow = Flow.from_client_config(_client_config(), SCOPES, redirect_uri=redirect_uri, state=data['state'],
+    flow = Flow.from_client_config(_client_config(), CONNECT_SCOPES, redirect_uri=redirect_uri, state=data['state'],
                                    code_verifier=data['verifier'], autogenerate_code_verifier=False)
     try:
         flow.fetch_token(code=query['code'])
@@ -110,7 +111,7 @@ def _creds(account):
         }
     if not info:
         raise PlatformError('The YouTube login is missing on this laptop.', login=True)
-    creds = Credentials.from_authorized_user_info(info, SCOPES)
+    creds = Credentials.from_authorized_user_info(info, info.get('scopes') or SCOPES)
     if not creds.valid:
         try:
             creds.refresh(Request())
