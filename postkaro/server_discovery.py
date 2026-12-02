@@ -32,6 +32,39 @@ def gdrive_save_token(request, body):
     return {'status': 'ok', 'has_refresh_token': True}
 
 
+def youtube_videos(request, body):
+    """List every video currently uploaded on the connected YouTube channel."""
+    from .platforms import youtube
+    acc = db.active_account('youtube')
+    if not acc:
+        return {'error': 'YouTube account not connected', 'videos': []}
+    return {'videos': youtube.list_channel_videos(acc)}
+
+
+def youtube_delete(request, body):
+    """Delete duplicate/specified video IDs from YouTube and mark matching DB posts cancelled."""
+    from .platforms import youtube
+    acc = db.active_account('youtube')
+    if not acc:
+        return {'error': 'YouTube account not connected', 'deleted': []}
+    ids = list((body or {}).get('ids') or [])
+    if (body or {}).get('id'):
+        ids.append(body['id'])
+    deleted, errors = [], {}
+    for vid in ids:
+        try:
+            ok = youtube.delete_channel_video(acc, vid)
+            deleted.append({'id': vid, 'deleted': ok})
+            db.run(
+                "UPDATE posts SET state='cancelled', enabled=0, remote_id=NULL, url=NULL, error=NULL "
+                "WHERE platform='youtube' AND (remote_id=? OR url LIKE ?)",
+                (vid, f"%{vid}%"),
+            )
+        except Exception as e:
+            errors[vid] = str(e)
+    return {'deleted': deleted, 'errors': errors}
+
+
 def discovery_search(request, body):
     query = body.get('query') or ''
     res = discovery.search_or_extract(query, max_results=10)

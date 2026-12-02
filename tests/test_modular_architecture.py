@@ -108,6 +108,8 @@ class TestPostKaroModularArchitecture(unittest.TestCase):
         self.assertIn("/api/discovery/sync_tasks", route_paths)
         self.assertIn("/api/dashboard/stats", route_paths)
         self.assertIn("/api/gdrive/token", route_paths)
+        self.assertIn("/api/youtube/videos", route_paths)
+        self.assertIn("/api/youtube/delete", route_paths)
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"POSTKARO_HOME": tmp}):
             db._ready.clear()

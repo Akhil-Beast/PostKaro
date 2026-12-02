@@ -335,3 +335,60 @@ class YouTube(Platform):
                    'thumbnail again') if status == 403 else _short(e)
             return {'cover_v': c['cover_v'], 'note': f'Custom thumbnail not set on YouTube: {why}.'}
         return {'cover_v': c['cover_v'], 'note': None}
+
+
+def list_channel_videos(account):
+    """Return every video in the authenticated YouTube channel's uploads playlist."""
+    yt = _build(_creds(account))
+    ch = yt.channels().list(part='contentDetails,snippet', mine=True).execute()
+    items = ch.get('items') or []
+    if not items:
+        return []
+    uploads_id = items[0]['contentDetails']['relatedPlaylists']['uploads']
+    vid_ids = []
+    page_token = None
+    while True:
+        res = yt.playlistItems().list(
+            part='contentDetails', playlistId=uploads_id, maxResults=50, pageToken=page_token
+        ).execute()
+        for it in res.get('items', []):
+            vid_ids.append(it['contentDetails']['videoId'])
+        page_token = res.get('nextPageToken')
+        if not page_token:
+            break
+    out = []
+    for i in range(0, len(vid_ids), 50):
+        batch = vid_ids[i:i + 50]
+        vr = yt.videos().list(
+            part='snippet,contentDetails,statistics,status', id=','.join(batch)
+        ).execute()
+        for v in vr.get('items', []):
+            sn = v.get('snippet', {})
+            st = v.get('status', {})
+            stat = v.get('statistics', {})
+            cd = v.get('contentDetails', {})
+            out.append({
+                'id': v['id'],
+                'title': sn.get('title', ''),
+                'description': sn.get('description', ''),
+                'published_at': sn.get('publishedAt'),
+                'privacy': st.get('privacyStatus'),
+                'publish_at': st.get('publishAt'),
+                'duration': cd.get('duration'),
+                'views': int(stat.get('viewCount', 0) or 0),
+                'likes': int(stat.get('likeCount', 0) or 0),
+            })
+    return out
+
+
+def delete_channel_video(account, video_id):
+    """Delete a video from the authenticated YouTube channel."""
+    from googleapiclient.errors import HttpError
+    yt = _build(_creds(account))
+    try:
+        yt.videos().delete(id=video_id).execute()
+        return True
+    except HttpError as e:
+        if int(getattr(e.resp, 'status', 0) or 0) == 404:
+            return False
+        raise _err(e)

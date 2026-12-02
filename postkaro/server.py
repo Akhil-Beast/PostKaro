@@ -40,6 +40,8 @@ from .server_discovery import (  # noqa: F401
     gdrive_sync,
     hardware_status,
     pipeline_action,
+    youtube_delete,
+    youtube_videos,
 )
 from .server_platforms import (  # noqa: F401
     get_platform_statuses,
@@ -843,6 +845,8 @@ def routes():
         R('/api/gdrive/clips', api(gdrive_clips)),
         R('/api/gdrive/sync', api(gdrive_sync), methods=['POST']),
         R('/api/gdrive/token', api(gdrive_save_token), methods=['POST']),
+        R('/api/youtube/videos', api(youtube_videos)),
+        R('/api/youtube/delete', api(youtube_delete), methods=['POST']),
         Mount('/static', StaticFiles(directory=paths.WEB), name='static'),
     ]
 
