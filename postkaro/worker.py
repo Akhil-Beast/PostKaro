@@ -111,6 +111,11 @@ def step(pid, now, s):
                     when = None                             # too close to schedule: post at once
             if when is None and p['when_utc']:
                 db.update_post(pid, when_utc=None)
+            dup = db.duplicate_clip_post(p['clip_id'], p['platform'], exclude_post_id=pid)
+            if dup:
+                db.update_post(pid, state='cancelled', enabled=0, error=None, next_try=None)
+                db.log(pid, f"skipped duplicate video (already {dup['state']} as post #{dup['id']})")
+                return
             p['when'] = when
             db.update_post(pid, state='uploading', error=None, account=acc['account_id'])   # every later step uses it
             progress[pid] = 0.0

@@ -227,8 +227,11 @@ def sync_drive_to_batch():
     else:
         batch_id = batch['id']
 
-    existing_files = {r['file'] for r in db.rows("SELECT file FROM clips WHERE batch_id=?", (batch_id,))}
-    existing_titles = {r['title'] for r in db.rows("SELECT title FROM clips WHERE batch_id=?", (batch_id,))}
+    all_clips = db.rows("SELECT file, title, size FROM clips WHERE removed=0")
+    existing_files = {r['file'] for r in all_clips}
+    existing_basenames = {Path(str(r['file'] or '').split(':', 2)[-1]).name.lower() for r in all_clips if r['file']}
+    existing_sizes = {int(r['size']) for r in all_clips if int(r['size'] or 0) > 0}
+    existing_titles = {r['title'] for r in all_clips}
 
     imported = 0
     next_no = db.one("SELECT COALESCE(MAX(no), 0) + 1 AS n FROM clips WHERE batch_id=?", (batch_id,))['n']
@@ -244,10 +247,16 @@ def sync_drive_to_batch():
             db.run("UPDATE clips SET cover=?, cover_kind='gdrive' WHERE (file=? OR file LIKE ?) AND (cover IS NULL OR cover='')",
                    (thumb, ref, f"%{c['name']}"))
 
-        if ref in existing_files or title in existing_titles or c['name'] in existing_files:
-            continue
-
         size = int(c.get('size', 0))
+        bname = c['name'].lower().strip()
+        if (ref in existing_files or bname in existing_basenames or title in existing_titles
+                or (size > 0 and size in existing_sizes)):
+            continue
+        existing_files.add(ref)
+        existing_basenames.add(bname)
+        existing_titles.add(title)
+        if size > 0:
+            existing_sizes.add(size)
         clip_id = db.run(
             "INSERT INTO clips (batch_id, no, file, duration, size, score, title, caption, cover, cover_kind) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

@@ -62,6 +62,46 @@ class TestPostKaroModularArchitecture(unittest.TestCase):
                 vault.forget_key_cache()
                 db._ready.clear()
 
+    def test_duplicate_clip_prevention(self):
+        from datetime import timedelta
+        from postkaro import worker
+        from postkaro.platforms.base import Platform
+
+        class FakeYT(Platform):
+            name = 'youtube'
+            remote_schedule = True
+            def __init__(self):
+                self.uploads = []
+            def upload(self, post, account, progress):
+                self.uploads.append(post['id'])
+                return {'id': f'vid_{post["id"]}', 'visibility': 'public', 'scheduled': True}
+            def check(self, account):
+                return {'ok': True, 'name': 'RiftWhisk', 'expires': None}
+
+        fake = FakeYT()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {"POSTKARO_HOME": tmp, "POSTKARO_VAULT": "file"}
+        ), mock.patch.object(worker, "platform", return_value=fake):
+            db._ready.clear()
+            try:
+                f1 = os.path.join(tmp, 'clip_a.mp4')
+                with open(f1, 'wb') as fh:
+                    fh.write(b'video-bytes-12345')
+                db.save_account('youtube', 'UC1', 'RiftWhisk')
+                b1 = db.run("INSERT INTO batches (kit, project, title, created) VALUES ('k1', 'p1', 'B1', ?)", (db.iso(db.now()),))
+                b2 = db.run("INSERT INTO batches (kit, project, title, created) VALUES ('k2', 'p2', 'B2', ?)", (db.iso(db.now()),))
+                c1 = db.run("INSERT INTO clips (batch_id, no, file, duration, size, title) VALUES (?, 1, ?, 30, 17, 'Clip A')", (b1, f1))
+                c2 = db.run("INSERT INTO clips (batch_id, no, file, duration, size, title) VALUES (?, 1, 'gdrive:id1:other_name.mp4', 30, 17, 'Copy Clip A')", (b2,))
+                when = db.iso(db.now() + timedelta(hours=2))
+                p1 = db.run("INSERT INTO posts (clip_id, platform, enabled, title, state, when_utc) VALUES (?, 'youtube', 1, 'Clip A', 'live', ?)", (c1, when))
+                p2 = db.run("INSERT INTO posts (clip_id, platform, enabled, title, state, when_utc) VALUES (?, 'youtube', 1, 'Copy Clip A', 'scheduled', ?)", (c2, when))
+                self.assertEqual(db.duplicate_clip_post(c2, 'youtube', exclude_post_id=p2)['id'], p1)
+                worker.tick()
+                self.assertEqual(fake.uploads, [])
+                self.assertEqual(db.post(p2)['state'], 'cancelled')
+            finally:
+                db._ready.clear()
+
     def test_server_routes_and_platform_status_wiring(self):
         route_paths = {r.path for r in server.routes()}
         self.assertIn("/api/platform/status", route_paths)
@@ -106,6 +146,46 @@ class TestPostKaroModularArchitecture(unittest.TestCase):
                 self.assertEqual(creds.refresh_token, 'rt_test_123')
             finally:
                 vault.forget_key_cache()
+                db._ready.clear()
+
+    def test_duplicate_clip_prevention(self):
+        from datetime import timedelta
+        from postkaro import worker
+        from postkaro.platforms.base import Platform
+
+        class FakeYT(Platform):
+            name = 'youtube'
+            remote_schedule = True
+            def __init__(self):
+                self.uploads = []
+            def upload(self, post, account, progress):
+                self.uploads.append(post['id'])
+                return {'id': f'vid_{post["id"]}', 'visibility': 'public', 'scheduled': True}
+            def check(self, account):
+                return {'ok': True, 'name': 'RiftWhisk', 'expires': None}
+
+        fake = FakeYT()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {"POSTKARO_HOME": tmp, "POSTKARO_VAULT": "file"}
+        ), mock.patch.object(worker, "platform", return_value=fake):
+            db._ready.clear()
+            try:
+                f1 = os.path.join(tmp, 'clip_a.mp4')
+                with open(f1, 'wb') as fh:
+                    fh.write(b'video-bytes-12345')
+                db.save_account('youtube', 'UC1', 'RiftWhisk')
+                b1 = db.run("INSERT INTO batches (kit, project, title, created) VALUES ('k1', 'p1', 'B1', ?)", (db.iso(db.now()),))
+                b2 = db.run("INSERT INTO batches (kit, project, title, created) VALUES ('k2', 'p2', 'B2', ?)", (db.iso(db.now()),))
+                c1 = db.run("INSERT INTO clips (batch_id, no, file, duration, size, title) VALUES (?, 1, ?, 30, 17, 'Clip A')", (b1, f1))
+                c2 = db.run("INSERT INTO clips (batch_id, no, file, duration, size, title) VALUES (?, 1, 'gdrive:id1:other_name.mp4', 30, 17, 'Copy Clip A')", (b2,))
+                when = db.iso(db.now() + timedelta(hours=2))
+                p1 = db.run("INSERT INTO posts (clip_id, platform, enabled, title, state, when_utc) VALUES (?, 'youtube', 1, 'Clip A', 'live', ?)", (c1, when))
+                p2 = db.run("INSERT INTO posts (clip_id, platform, enabled, title, state, when_utc) VALUES (?, 'youtube', 1, 'Copy Clip A', 'scheduled', ?)", (c2, when))
+                self.assertEqual(db.duplicate_clip_post(c2, 'youtube', exclude_post_id=p2)['id'], p1)
+                worker.tick()
+                self.assertEqual(fake.uploads, [])
+                self.assertEqual(db.post(p2)['state'], 'cancelled')
+            finally:
                 db._ready.clear()
 
 

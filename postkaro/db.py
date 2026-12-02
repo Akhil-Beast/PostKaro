@@ -1,5 +1,6 @@
 """The queue and history (SQLite, one file in the data folder). No logins in here."""
 import json
+from pathlib import Path
 
 from .db_core import _ready, connect, iso, now, one, parse, rows, run
 from .db_schema import ADDED, SCHEMA, ensure_schema  # noqa: F401
@@ -82,3 +83,30 @@ def save_account(platform, account_id, name, extra=None, expires=None, active=Tr
         "WHERE platform=? AND state='failed' AND (account=? OR account IS NULL OR account='') "
         "AND (error LIKE '%Reconnect%' OR error LIKE '%login%' OR error LIKE '%wrong key%')",
         (platform, account_id))
+
+
+def _norm_clip_name(file_ref):
+    return Path(str(file_ref or '').split(':', 2)[-1]).name.lower().strip()
+
+
+def duplicate_clip_post(clip_id, platform, exclude_post_id=None):
+    """Return an active/live post on the same platform for an identical clip (same byte size or filename), else None."""
+    c = one("SELECT id, size, file FROM clips WHERE id=?", (clip_id,))
+    if not c:
+        return None
+    sz = int(c['size'] or 0)
+    fn = _norm_clip_name(c['file'])
+    existing = rows(
+        "SELECT p.id, p.state, p.url, c.size, c.file FROM posts p JOIN clips c ON c.id=p.clip_id "
+        "WHERE p.platform=? AND c.removed=0 "
+        "AND p.state IN ('live', 'scheduled', 'waiting', 'uploading', 'processing', 'publishing')",
+        (platform,),
+    )
+    for r in existing:
+        if exclude_post_id is not None and r['id'] == exclude_post_id:
+            continue
+        if sz > 0 and int(r['size'] or 0) == sz:
+            return r
+        if fn and _norm_clip_name(r['file']) == fn:
+            return r
+    return None

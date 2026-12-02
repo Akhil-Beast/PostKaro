@@ -393,6 +393,9 @@ def schedule(request, body):
         if post_now:
             p['when_utc'] = None
         why = list(rules.check(p['platform'], p['title'], p['body'], p['clip'])[0])
+        dup = db.duplicate_clip_post(p['clip_id'], p['platform'], exclude_post_id=pid)
+        if dup:
+            why.append(f"This video is already {dup['state']} on {settings.NAMES[p['platform']]}.")
         if not db.post_account(p):
             why.append(f"The {settings.NAMES[p['platform']]} account picked for it is no longer connected (Accounts page)."
                        if p.get('account') else f"{settings.NAMES[p['platform']]} is not connected (Accounts page).")

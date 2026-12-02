@@ -132,6 +132,8 @@ def _apply_cloud_snapshot(snapshot):
                 loc_st = p.get('state')
                 if (loc_st == 'live' and cur_st != 'live') or (
                     cur_st == 'draft' and loc_st in ('scheduled', 'waiting', 'live')
+                ) or (
+                    loc_st == 'cancelled' and cur_st in ('draft', 'scheduled', 'waiting', 'failed', 'missed')
                 ):
                     con.execute(
                         "UPDATE posts SET state=?, when_utc=COALESCE(?, when_utc), url=COALESCE(?, url), "
