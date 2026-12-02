@@ -36,8 +36,8 @@ def get_credentials():
             token=None,
             refresh_token=gdrive_vault['refresh_token'],
             token_uri=gdrive_vault.get('token_uri') or 'https://oauth2.googleapis.com/token',
-            client_id=client_id or gdrive_vault.get('client_id'),
-            client_secret=client_secret or gdrive_vault.get('client_secret'),
+            client_id=gdrive_vault.get('client_id') or client_id,
+            client_secret=gdrive_vault.get('client_secret') or client_secret,
             scopes=gdrive_vault.get('scopes') or SCOPES,
         )
 
@@ -105,10 +105,12 @@ def get_service():
         return None
 
 
-def list_clips(target_folder_id=None):
+def list_clips(target_folder_id=None, raise_on_error=False):
     fid = target_folder_id or folder_id()
     service = get_service()
     if not service:
+        if raise_on_error:
+            raise RuntimeError("Google Drive credentials unavailable")
         return []
 
     try:
@@ -119,6 +121,8 @@ def list_clips(target_folder_id=None):
         return [f for f in res.get('files', []) if f['name'].lower().endswith(('.mp4', '.mov'))]
     except Exception as e:
         print(f"Error listing Google Drive clips: {e}")
+        if raise_on_error:
+            raise
         return []
 
 

@@ -5,7 +5,10 @@ from .server_platforms import get_platform_statuses
 
 
 def gdrive_clips(request, body):
-    return {'clips': gdrive.list_clips(), 'folder_id': gdrive.folder_id()}
+    try:
+        return {'clips': gdrive.list_clips(raise_on_error=True), 'folder_id': gdrive.folder_id()}
+    except Exception as e:
+        return {'clips': [], 'folder_id': gdrive.folder_id(), 'error': str(e)}
 
 
 def gdrive_sync(request, body):
