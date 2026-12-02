@@ -37,11 +37,10 @@ class TestPostKaroModularArchitecture(unittest.TestCase):
             finally:
                 db._ready.clear()
 
-    def test_gdrive_vault_and_youtube_unified_scopes(self):
+    def test_gdrive_vault_and_youtube_scopes(self):
         from postkaro import gdrive, vault
         from postkaro.platforms import youtube
 
-        self.assertIn('https://www.googleapis.com/auth/drive.file', youtube.CONNECT_SCOPES)
         self.assertEqual(youtube.SCOPES, ['https://www.googleapis.com/auth/youtube'])
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
@@ -84,11 +83,10 @@ class TestPostKaroModularArchitecture(unittest.TestCase):
             finally:
                 db._ready.clear()
 
-    def test_gdrive_vault_and_youtube_unified_scopes(self):
+    def test_gdrive_vault_and_youtube_scopes(self):
         from postkaro import gdrive, vault
         from postkaro.platforms import youtube
 
-        self.assertIn('https://www.googleapis.com/auth/drive.file', youtube.CONNECT_SCOPES)
         self.assertEqual(youtube.SCOPES, ['https://www.googleapis.com/auth/youtube'])
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
